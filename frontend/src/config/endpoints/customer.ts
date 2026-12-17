@@ -37,6 +37,8 @@ export const CUSTOMER_ENDPOINTS = {
     OVERVIEW: "/customer/whatsapp/overview",
     CONNECTION: "/customer/whatsapp/connection",
     REFRESH: "/customer/whatsapp/connection/refresh",
+    SIGNUP: "/customer/whatsapp/signup",
+    SIGNUP_PIN: "/customer/whatsapp/signup/pin",
     TEST_MESSAGE: "/customer/whatsapp/connection/test-message",
   },
   CALLS: {

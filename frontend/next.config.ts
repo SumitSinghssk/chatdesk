@@ -14,7 +14,11 @@ const WEBSITE_CSP = [
   ...(IS_HTTPS ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
 
+// The public address of a development site (a tunnel) may load the dev server's own files
+const DEV_HOST = new URL(process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000").hostname;
+
 const nextConfig: NextConfig = {
+  allowedDevOrigins: [DEV_HOST],
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   poweredByHeader: false,
   skipTrailingSlashRedirect: true,

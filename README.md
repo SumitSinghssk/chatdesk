@@ -95,6 +95,27 @@ Then open:
 
 ## Connecting a real WhatsApp number
 
+**WhatsApp setup** offers three ways, like WATI:
+
+| Option | For | Needs |
+| --- | --- | --- |
+| **Connect a new number** | a number that isn't on WhatsApp | your Meta app (below) |
+| **Keep your WhatsApp Business app** | using one number here and on the phone | your Meta app (below) |
+| **Connect manually** | customers with their own Meta app | nothing; always available |
+
+### Continue with Facebook (your Meta app)
+
+Your business must be a verified Meta **Tech Provider**. Until Meta has verified the business, its window says it "can't onboard customers at the moment", even to people with a role in the app; real customers also need App Review approved.
+
+1. In **Facebook Login for Business → Settings**, add `https://<your domain>/meta-signup.html` to **Valid OAuth Redirect URIs** (exactly, it's where Meta's window ends).
+2. In **Facebook Login for Business → Configurations**, create one from the WhatsApp Embedded Signup template. Copy its ID.
+3. Set `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` and `META_WEBHOOK_VERIFY_TOKEN` in `backend/.env` and restart the API. The two Facebook options appear once all four are set.
+4. In **WhatsApp → Configuration**, set the callback URL to `<APP_URL>/api/v1/website/whatsapp/webhook` with the same verify token. Subscribe to `messages`, `message_template_status_update`, `message_template_quality_update`, `template_category_update`, `account_update`, `history`, `smb_app_state_sync` and `smb_message_echoes` (and `calls` for WhatsApp calls).
+
+Facebook opens only on an `https://` address, so test locally through a tunnel such as ngrok. The hourly `whatsapp` scheduled job warns managers before a connection expires.
+
+### Connect manually
+
 1. Complete the Meta setup in the blueprint (section 3): Business verification, a Meta app with WhatsApp, a phone number and a permanent system-user token.
 2. In the workspace, open **WhatsApp setup** and paste:
    - the WABA ID

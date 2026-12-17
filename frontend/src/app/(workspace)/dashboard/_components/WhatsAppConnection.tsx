@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Copy, Pencil, RefreshCw, Send, Unplug } from "lucide-react";
+import { ArrowLeft, Check, Copy, Pencil, RefreshCw, RotateCw, Send, Unplug } from "lucide-react";
 import { toast } from "sonner";
 
 import { useConfirm } from "@/app/admin/_components/ConfirmProvider";
@@ -19,12 +19,25 @@ import { CustomerApiError, errorMessage } from "@/app/(customer)/_lib/customerAp
 import { timeAgo } from "@/lib/utils";
 
 import { NUMBERS_QK } from "../_lib/numbersApi";
+import { useMetaSignup } from "../_lib/useMetaSignup";
 import { WORKSPACE_QK, whatsappApi, type WhatsAppConnection as Connection } from "../_lib/whatsappApi";
 import { CardHeader } from "./CardHeader";
+import { ChooseNumberModal } from "./ChooseNumberModal";
+import { ConnectOptions } from "./ConnectOptions";
 import { useDashboard } from "./DashboardContext";
 import { NumbersCard } from "./NumbersCard";
+import { AfterSignupCard, PinCard } from "./SignupStatusCards";
 
 const EMPTY_FORM = { waba_id: "", phone_number_id: "", access_token: "", app_secret: "" };
+
+const TYPE_LABEL = {
+  manual: "Own Meta app",
+  signup: "Facebook",
+  coexistence: "Facebook, with the phone app",
+} as const;
+
+const dateLabel = (value: string) =>
+  new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 const STATUS = {
   connected: { tone: "success", label: "Connected" },
@@ -79,6 +92,8 @@ export function WhatsAppConnection() {
   } = useQuery({
     queryKey: WORKSPACE_QK.CONNECTION,
     queryFn: async () => (await whatsappApi.connection()).data,
+    // chats are being copied from the phone app: keep the progress moving
+    refetchInterval: (query) => (query.state.data?.onboarding.history === "requested" ? 20_000 : false),
   });
 
   const [editing, setEditing] = useState(false);
@@ -91,20 +106,27 @@ export function WhatsAppConnection() {
   });
   const [testError, setTestError] = useState("");
 
-  // With no number yet the form is always open; otherwise "Edit details" opens it pre-filled.
-  const showForm = editing || !connection;
+  const store = (next: Connection | null) => {
+    queryClient.setQueryData(WORKSPACE_QK.CONNECTION, next);
+    void queryClient.invalidateQueries({ queryKey: WORKSPACE_QK.OVERVIEW });
+    void queryClient.invalidateQueries({ queryKey: NUMBERS_QK.LIST }); // the switcher shows its status
+  };
+  const signup = useMetaSignup((next) => {
+    store(next);
+    setEditing(false);
+    setForm(EMPTY_FORM);
+  });
+
+  const onPlatform = !!connection && connection.connection_type !== "manual";
+  // No number yet: choose how to connect, or straight to the form when Meta's window isn't set up.
+  const choosing = !connection && signup.offered && !editing;
+  const showForm = editing || (!connection && !signup.offered);
   const toggleEditing = () => {
     if (!editing && connection) {
       setForm({ ...EMPTY_FORM, waba_id: connection.waba_id, phone_number_id: connection.phone_number_id });
     }
     setErrors({});
     setEditing(!editing);
-  };
-
-  const store = (next: Connection | null) => {
-    queryClient.setQueryData(WORKSPACE_QK.CONNECTION, next);
-    void queryClient.invalidateQueries({ queryKey: WORKSPACE_QK.OVERVIEW });
-    void queryClient.invalidateQueries({ queryKey: NUMBERS_QK.LIST }); // the switcher shows its status
   };
 
   const run = async (
@@ -174,7 +196,7 @@ export function WhatsAppConnection() {
     }
   };
 
-  if (isLoading) {
+  if (isLoading || signup.loading) {
     return (
       <>
         <NumbersCard />
@@ -188,7 +210,10 @@ export function WhatsAppConnection() {
   return (
     <>
       <NumbersCard />
+      <ChooseNumberModal signup={signup} />
       {error && <ErrorBanner className="mb-4" message={errorMessage(error)} />}
+
+      {choosing && <ConnectOptions signup={signup} onManual={toggleEditing} />}
 
       <div className="grid max-w-6xl grid-cols-1 gap-5 xl:grid-cols-2">
         {connection && (
@@ -212,14 +237,38 @@ export function WhatsAppConnection() {
                   >
                     Refresh
                   </Button>
-                  <Button variant="secondary" size="sm" leftIcon={Pencil} onClick={toggleEditing}>
-                    {editing ? "Cancel editing" : "Edit details"}
-                  </Button>
+                  {onPlatform && (
+                    <Button
+                      variant={
+                        connection.status === "error" && !connection.onboarding.needs_pin
+                          ? "primary"
+                          : "secondary"
+                      }
+                      size="sm"
+                      leftIcon={RotateCw}
+                      loading={signup.busy !== null}
+                      disabled={!signup.enabled}
+                      onClick={() =>
+                        void signup.start(connection.connection_type === "coexistence" ? "app" : "new")
+                      }
+                    >
+                      Reconnect
+                    </Button>
+                  )}
+                  {!onPlatform && (
+                    <Button variant="secondary" size="sm" leftIcon={Pencil} onClick={toggleEditing}>
+                      {editing ? "Cancel editing" : "Edit details"}
+                    </Button>
+                  )}
                 </div>
               }
             />
             <CardBody className="space-y-4">
-              {connection.last_error && <ErrorBanner message={`Meta said: ${connection.last_error}`} />}
+              {connection.last_error && (
+                <ErrorBanner
+                  message={onPlatform ? connection.last_error : `Meta said: ${connection.last_error}`}
+                />
+              )}
               <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
                 <Detail label="Phone number" value={connection.display_phone_number} />
                 <Detail label="Display name" value={connection.verified_name} />
@@ -227,6 +276,10 @@ export function WhatsAppConnection() {
                 <Detail label="Messaging limit" value={connection.messaging_limit_tier} />
                 <Detail label="WABA ID" value={connection.waba_id} />
                 <Detail label="Phone number ID" value={connection.phone_number_id} />
+                <Detail label="Connected with" value={TYPE_LABEL[connection.connection_type]} />
+                {connection.token_expires_at && (
+                  <Detail label="Reconnect before" value={dateLabel(connection.token_expires_at)} />
+                )}
               </dl>
               <div className="border-line border-t pt-4">
                 <Button
@@ -242,6 +295,9 @@ export function WhatsAppConnection() {
           </Card>
         )}
 
+        {onPlatform && connection.onboarding.needs_pin && <PinCard onDone={store} />}
+        {onPlatform && <AfterSignupCard connection={connection} />}
+
         {showForm && (
           <Card>
             <CardHeader
@@ -253,6 +309,13 @@ export function WhatsAppConnection() {
                     : "Connect your number"
               }
               description="From Meta Business Suite → WhatsApp Manager and your Meta app (WhatsApp → API setup). Use a permanent system-user token, not the 24-hour test token."
+              actions={
+                !connection && signup.offered ? (
+                  <Button variant="ghost" size="sm" leftIcon={ArrowLeft} onClick={toggleEditing}>
+                    Other ways to connect
+                  </Button>
+                ) : undefined
+              }
             />
             <CardBody>
               <form onSubmit={save} className="space-y-4" noValidate>
@@ -309,7 +372,7 @@ export function WhatsAppConnection() {
           </Card>
         )}
 
-        {connection && (
+        {connection && !onPlatform && (
           <Card>
             <CardHeader
               title="Webhook"

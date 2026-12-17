@@ -1,6 +1,6 @@
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class ConnectionSchema(BaseModel):
@@ -14,6 +14,29 @@ class ConnectionSchema(BaseModel):
     @classmethod
     def _strip(cls, v):
         return v.strip() or None if isinstance(v, str) else v
+
+
+class SignupSchema(BaseModel):
+    """What Meta's signup window hands the browser. The IDs are only hints: the code's token must confirm them."""
+
+    code: Optional[str] = Field(None, min_length=10, max_length=2000)
+    # where Meta sent the code; Meta wants the same address back with it
+    redirect_uri: Optional[str] = Field(None, pattern=r"^https://\S+$", max_length=500)
+    ticket: Optional[str] = Field(None, max_length=8000)  # instead of a code: choosing one of several numbers
+    waba_id: Optional[str] = Field(None, pattern=r"^\d{5,64}$")
+    phone_number_id: Optional[str] = Field(None, pattern=r"^\d{5,64}$")
+    business_id: Optional[str] = Field(None, pattern=r"^\d{5,64}$")
+    keep_app: bool = False  # the number stays in the WhatsApp Business phone app
+
+    @model_validator(mode="after")
+    def _code_or_ticket(self):
+        if not self.ticket and not (self.code and self.redirect_uri):
+            raise ValueError("Meta's sign-in is missing. Please try again.")
+        return self
+
+
+class PinSchema(BaseModel):
+    pin: str = Field(..., pattern=r"^\d{6}$")
 
 
 class TestMessageSchema(BaseModel):

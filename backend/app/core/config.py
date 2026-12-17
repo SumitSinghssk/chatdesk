@@ -53,11 +53,26 @@ class Settings:
 
     RATE_LIMIT_BACKEND = os.getenv("RATE_LIMIT_BACKEND", "db").strip().lower()
     INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "").strip()
+    # The platform's own Meta app: lets customers connect WhatsApp through Meta's signup window
+    META_APP_ID = os.getenv("META_APP_ID", "").strip()
+    META_APP_SECRET = os.getenv("META_APP_SECRET", "").strip()
+    META_CONFIG_ID = os.getenv("META_CONFIG_ID", "").strip()
+    META_WEBHOOK_VERIFY_TOKEN = os.getenv("META_WEBHOOK_VERIFY_TOKEN", "").strip()
     UPLOADS_PUBLIC_URL = os.getenv("UPLOADS_PUBLIC_URL", "").strip().rstrip("/")
 
     @property
     def is_production(self) -> bool:
         return self.APP_ENV == "production"
+
+    @property
+    def meta_signup_enabled(self) -> bool:
+        """All four are needed: without the webhook token Meta could never deliver messages."""
+        return not self.meta_signup_missing
+
+    @property
+    def meta_signup_missing(self) -> list[str]:
+        return [key for key in ("META_APP_ID", "META_APP_SECRET", "META_CONFIG_ID", "META_WEBHOOK_VERIFY_TOKEN")
+                if not getattr(self, key)]
 
 
 DEFAULT_SECRET_KEY = "change-me-in-env"

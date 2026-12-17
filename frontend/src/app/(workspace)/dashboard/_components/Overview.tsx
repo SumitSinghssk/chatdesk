@@ -106,7 +106,7 @@ export function Overview() {
               <Step
                 done={!!connection}
                 title="Add your WhatsApp Business number"
-                text="Paste your WABA ID, phone number ID and access token from Meta."
+                text="Sign in with Facebook, keep your WhatsApp Business app, or paste your Meta keys."
                 href={CUSTOMER_ROUTES.WHATSAPP()}
                 cta="Add number"
               />
@@ -120,7 +120,7 @@ export function Overview() {
               <Step
                 done={!!connection?.webhook_verified_at}
                 title="Verify the webhook"
-                text="Paste your webhook URL and verify token in the Meta app to receive messages."
+                text="Done for you with Facebook. With your own keys, paste the webhook URL in your Meta app."
                 href={CUSTOMER_ROUTES.WHATSAPP()}
                 cta="Show details"
               />
