@@ -194,8 +194,25 @@ function withAdminCsp(request: NextRequest) {
   return response;
 }
 
+const ADMIN_LOCAL_ONLY = process.env.ADMIN_LOCAL_ONLY === "true";
+
+/** ADMIN_LOCAL_ONLY: the admin panel and its API answer on this computer only, not through a tunnel. */
+function adminHidden(request: NextRequest) {
+  if (!ADMIN_LOCAL_ONLY) return false;
+  const host = (request.headers.get("host") ?? "").replace(/:\d+$/, "").toLowerCase();
+  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return false;
+  let path = request.nextUrl.pathname;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return true; // malformed: nothing of ours looks like this
+  }
+  return /^(\/+api\/+v1)?\/+admin(\/|$)/i.test(path); // rewrites match any letter case
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  if (adminHidden(request)) return new NextResponse("Not found", { status: 404 });
   if (pathname.startsWith("/api/v1/")) return forwardToApi(request);
   if (pathname === REVALIDATE_PATH) return NextResponse.next();
   if (pathname.length > 1 && pathname.endsWith("/")) {

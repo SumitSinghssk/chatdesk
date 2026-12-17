@@ -55,14 +55,14 @@ class WhatsAppClient:
         except (urllib.error.URLError, TimeoutError) as exc:
             raise WhatsAppError("Can't reach Meta's API. Check the server's internet connection.") from exc
 
-    def _request(self, method: str, path: str, body: dict | None = None) -> dict:
+    def _request(self, method: str, path: str, body: dict | None = None, auth: bool = True) -> dict:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         request = urllib.request.Request(
             f"{GRAPH_URL}/{path.lstrip('/')}",
             data=data,
             method=method,
             headers={
-                "Authorization": f"Bearer {self.access_token}",
+                **({"Authorization": f"Bearer {self.access_token}"} if auth else {}),
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
@@ -75,6 +75,28 @@ class WhatsAppClient:
     def phone_number(self) -> dict:
         fields = "display_phone_number,verified_name,quality_rating,messaging_limit_tier"
         return self._request("GET", f"{self.phone_number_id}?fields={fields}")
+
+    def register(self, pin: str) -> dict:
+        """Turns the number on for the Cloud API and sets (or confirms) its two-step verification PIN."""
+        return self._request("POST", f"{self.phone_number_id}/register", {"messaging_product": "whatsapp", "pin": pin})
+
+    def sync_app_data(self, kind: str) -> dict:
+        """Coexistence: asks for the phone app's contacts ("smb_app_state_sync") or chats ("history")."""
+        return self._request("POST", f"{self.phone_number_id}/smb_app_data",
+                             {"messaging_product": "whatsapp", "sync_type": kind})
+
+    # WhatsApp Business Account ----------------------------------------------------
+
+    def waba_numbers(self, waba_id: str) -> list[dict]:
+        fields = ("id,display_phone_number,verified_name,quality_rating,messaging_limit_tier,platform_type,"
+                  "is_on_biz_app")
+        return self._request("GET", f"{waba_id}/phone_numbers?fields={fields}&limit=100").get("data") or []
+
+    def subscribe_app(self, waba_id: str) -> dict:
+        return self._request("POST", f"{waba_id}/subscribed_apps")
+
+    def unsubscribe_app(self, waba_id: str) -> dict:
+        return self._request("DELETE", f"{waba_id}/subscribed_apps")
 
     # Calling ----------------------------------------------------------------------
 

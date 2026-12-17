@@ -230,6 +230,12 @@ def process_payload(db: Session, account: WhatsAppAccount, payload: dict) -> dic
 
                 counts["calls"] = counts.get("calls", 0) + handle_webhook(db, account, value)
                 continue
+            if change.get("field") in ("smb_message_echoes", "smb_app_state_sync", "history", "account_update"):
+                from app.modules.customer.whatsapp.coexistence import HANDLERS
+
+                field = change["field"]
+                counts[field] = counts.get(field, 0) + HANDLERS[field](db, account, value)
+                continue
             names = {c.get("wa_id"): (c.get("profile") or {}).get("name") for c in value.get("contacts") or []}
             for raw in value.get("messages") or []:
                 message = _inbound(db, account, raw, names)

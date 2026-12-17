@@ -43,6 +43,10 @@ def _serialize(account: WhatsAppAccount | None) -> dict | None:
         "last_event_at": iso(account.last_event_at),
         "graph_api_version": GRAPH_API_VERSION,
         "updated_at": iso(account.updated_at),
+        "connection_type": account.connection_type,
+        "token_expires_at": iso(account.token_expires_at),
+        "onboarding": {k: v for k, v in (account.onboarding or {}).items()
+                       if k in ("needs_pin", "contacts", "history", "progress")},
     }
 
 
@@ -58,6 +62,8 @@ def _refresh_number(account: WhatsAppAccount) -> None:
     account.verified_name = info.get("verified_name")
     account.quality_rating = info.get("quality_rating")
     account.messaging_limit_tier = info.get("messaging_limit_tier")
+    if (account.onboarding or {}).get("unregistered"):  # Meta answers, but the number can't send yet
+        return
     account.status = "connected"
     account.last_error = None
 
@@ -66,28 +72,39 @@ def get_connection(db: Session, customer: Customer) -> dict:
     return {"status": True, "data": _serialize(_account(db, customer))}
 
 
-def save_connection(db: Session, customer: Customer, payload: ConnectionSchema) -> dict:
-    account = _account(db, customer)
-    # one Meta number belongs to one of the workspace's numbers (webhooks are routed by it)
+def check_not_taken(db: Session, customer: Customer, account: WhatsAppAccount | None, phone_number_id: str) -> None:
+    """One Meta number belongs to one of the workspace's numbers (webhooks are routed by it)."""
     main_id = customer.parent_id or customer.id
     taken = (db.query(WhatsAppAccount).join(Customer, Customer.id == WhatsAppAccount.customer_id)
              .filter((Customer.id == main_id) | (Customer.parent_id == main_id),
-                     WhatsAppAccount.phone_number_id == payload.phone_number_id,
+                     WhatsAppAccount.phone_number_id == phone_number_id,
                      WhatsAppAccount.status != "disconnected"))
     if account is not None:
         taken = taken.filter(WhatsAppAccount.id != account.id)
     if taken.first() is not None:
         raise field_error(409, "phone_number_id", "This number is already connected to another of your "
                                                   "numbers. Switch to it with the number switcher.")
+
+
+def save_connection(db: Session, customer: Customer, payload: ConnectionSchema) -> dict:
+    account = _account(db, customer)
+    check_not_taken(db, customer, account, payload.phone_number_id)
+    if (account is None or account.on_platform) and not payload.access_token:
+        raise field_error(422, "access_token", "Paste the permanent access token from your Meta system user")
     if account is None:
-        if not payload.access_token:
-            raise field_error(422, "access_token", "Paste the permanent access token from your Meta system user")
         account = WhatsAppAccount(
             customer_id=customer.id,
             webhook_key=secrets.token_urlsafe(24),
             verify_token=secrets.token_urlsafe(24),
         )
         db.add(account)
+    elif account.on_platform:  # from now on it uses the customer's own Meta app and webhook URL
+        from app.modules.customer.whatsapp import signup
+
+        signup.leave(db, account)
+        account.connection_type = "manual"
+        account.business_id = account.token_expires_at = account.pin_secret = account.webhook_verified_at = None
+        account.onboarding = {}
     account.waba_id = payload.waba_id
     account.phone_number_id = payload.phone_number_id
     if payload.access_token:
@@ -127,6 +144,9 @@ def send_test(db: Session, customer: Customer, payload: TestMessageSchema) -> di
 def disconnect(db: Session, customer: Customer) -> dict:
     account = _account(db, customer)
     if account is not None:
+        from app.modules.customer.whatsapp import signup
+
+        signup.leave(db, account)
         db.delete(account)
         db.commit()
     return {"status": True, "message": "WhatsApp number disconnected", "data": None}

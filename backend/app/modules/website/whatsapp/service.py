@@ -1,9 +1,12 @@
+import hmac
 import json
 import logging
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.crypto import decrypt_secret
+from app.core.database import SessionLocal
 from app.modules.customer.automation import engine as auto_replies
 from app.modules.customer.inbox.processor import TEMPLATE_FIELDS, process_payload
 from app.modules.customer.whatsapp.models import WhatsAppAccount, WhatsAppWebhookEvent
@@ -119,6 +122,82 @@ def receive(db: Session, webhook_key: str, body: bytes, signature: str | None) -
     return 200, "ok"
 
 
+# The platform's own Meta app: one webhook for every number connected through Meta's signup window -----
+
+
+def verify_platform(mode: str | None, token: str | None, challenge: str | None) -> str | None:
+    expected = settings.META_WEBHOOK_VERIFY_TOKEN
+    if not expected or mode != "subscribe" or not challenge:
+        return None
+    return challenge if hmac.compare_digest((token or "").encode(), expected.encode()) else None
+
+
+def _route_platform(db: Session, payload: dict) -> list[tuple[WhatsAppAccount, dict]]:
+    """Splits a payload between customers: by phone number, or by WhatsApp account for account-wide news.
+
+    Only numbers connected through the signup window count. Anyone can type any phone number ID into the
+    manual form, so a manual connection must never receive events from here.
+    """
+    parts: dict[int, tuple[WhatsAppAccount, list]] = {}
+    query = db.query(WhatsAppAccount).filter(WhatsAppAccount.connection_type != "manual")
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            value = change.get("value") or {}
+            phone_id = (value.get("metadata") or {}).get("phone_number_id")
+            if phone_id:
+                targets = query.filter(WhatsAppAccount.phone_number_id == str(phone_id)).all()
+            else:  # account_update names the account in waba_info, template news in entry.id
+                waba_id = (value.get("waba_info") or {}).get("waba_id") or entry.get("id")
+                targets = query.filter(WhatsAppAccount.waba_id == str(waba_id)).all()
+            for target in targets:
+                parts.setdefault(target.id, (target, []))[1].append({**entry, "changes": [change]})
+    return [(target, {**payload, "entry": entries}) for target, entries in parts.values()]
+
+
+def receive_platform(db: Session, body: bytes, signature: str | None) -> tuple[int, str, list[int]]:
+    """Stores each customer's part. Returns the event ids to process once Meta has its answer."""
+    if not settings.META_APP_SECRET:
+        return 404, "Unknown webhook", []
+    if not verify_signature(settings.META_APP_SECRET, body, signature):
+        return 401, "Invalid signature", []
+    try:
+        payload = json.loads(body or b"{}")
+    except ValueError:
+        return 400, "Invalid JSON", []
+    received = now()
+    events = []
+    for account, part in _route_platform(db, payload):
+        account.last_event_at = received
+        events.append(WhatsAppWebhookEvent(account_id=account.id, kind=_kinds(part)[0][:40], payload=part,
+                                           created_at=received))
+    db.add_all(events)
+    db.commit()
+    return 200, "ok", [event.id for event in events]
+
+
+def process_events(event_ids: list[int]) -> None:
+    """Runs after the response: one history chunk can hold thousands of messages."""
+    with SessionLocal() as db:
+        for event_id in event_ids:
+            try:
+                event = db.get(WhatsAppWebhookEvent, event_id)
+                account = db.get(WhatsAppAccount, event.account_id) if event else None
+                if account is None:
+                    continue
+                counts = process_payload(db, account, event.payload)
+                event.processed = True
+                db.commit()
+            except Exception:  # stays unprocessed, for replay
+                db.rollback()
+                logger.exception("Processing WhatsApp webhook event %s failed", event_id)
+                continue
+            try:
+                auto_replies.handle(db, account, counts["new_message_ids"])
+            except Exception:
+                db.rollback()
+                logger.exception("Automatic replies failed for webhook event %s", event_id)
+
+
 def replay_unprocessed(db: Session) -> int:
     """Re-runs processing for stored events that were never turned into messages. Returns how many."""
     events = (db.query(WhatsAppWebhookEvent).filter(WhatsAppWebhookEvent.processed.is_(False))
@@ -128,7 +207,9 @@ def replay_unprocessed(db: Session) -> int:
         account = db.get(WhatsAppAccount, event.account_id)
         if account is None:
             continue
-        for target, part in _route(db, account, event.payload or {}):
+        # events from the shared webhook were split per number when they arrived
+        parts = [(account, event.payload or {})] if account.on_platform else _route(db, account, event.payload or {})
+        for target, part in parts:
             process_payload(db, target, part)
         event.processed = True
         db.commit()

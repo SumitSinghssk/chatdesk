@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Finishing…</title>
+  </head>
+  <body style="font-family: system-ui, sans-serif; padding: 2rem; text-align: center">
+    <p>Finishing… You can close this window.</p>
+    <script>
+      // Meta's signup window ends here. Hand its answer to the ChatDesk tab (same site only) and close.
+      // See src/lib/metaSignup.ts
+      const query = new URLSearchParams(location.search);
+      const channel = new BroadcastChannel("meta-signup");
+      channel.postMessage({
+        state: query.get("state"),
+        code: query.get("code"),
+        error: query.get("error_description") || query.get("error_message") || query.get("error"),
+        denied: query.get("error_reason") === "user_denied" || query.get("error") === "access_denied",
+      });
+      history.replaceState(null, "", location.pathname);
+      setTimeout(() => window.close(), 300);
+    </script>
+  </body>
+</html>

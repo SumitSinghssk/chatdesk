@@ -21,6 +21,7 @@ from app.scheduler.jobs import (
     security,
     trash,
     webhooks,
+    whatsapp,
 )
 
 
@@ -49,6 +50,7 @@ JOBS: list[Job] = [
     _build(wa_calls),
     _build(journeys),
     _build(spend),
+    _build(whatsapp),
 ]
 
 
